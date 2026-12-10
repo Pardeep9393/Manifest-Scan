@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifest AWB Scan</title>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:Arial,sans-serif;margin:0;background:#f3f4f6;color:#111}
+  .top{position:sticky;top:0;background:#1e293b;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;z-index:5}
+  .top h1{font-size:18px;margin:0}
+  .count{font-size:22px;font-weight:bold;background:#16a34a;padding:6px 16px;border-radius:8px}
+  .close{background:#dc2626;color:#fff;border:0;padding:10px 20px;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer}
+  .wrap{max-width:720px;margin:16px auto;padding:0 12px}
+  .card{background:#fff;border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
+  label{display:block;font-size:13px;font-weight:bold;margin:8px 0 4px}
+  input{width:100%;padding:12px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px}
+  input:disabled{background:#e5e7eb}
+  .row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  @media(max-width:600px){.row{grid-template-columns:1fr}}
+  #awb{font-size:20px;border:2px solid #2563eb}
+  #msg{min-height:22px;margin-top:6px;font-weight:bold}
+  .ok{color:#16a34a}.err{color:#dc2626}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:6px 8px;border-bottom:1px solid #e5e7eb;text-align:left}
+  .summary{display:none;background:#ecfdf5;border:2px solid #16a34a;border-radius:10px;padding:16px;margin-bottom:14px}
+  .summary h2{margin:0 0 8px;color:#065f46}
+  .newbtn{margin-top:10px;background:#2563eb;color:#fff;border:0;padding:10px 18px;border-radius:8px;font-size:15px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Manifest AWB Scan</h1>
+  <div class="count">Count: <span id="cnt">0</span></div>
+  <button class="close" id="closeBtn" onclick="closeManifest()">CLOSE</button>
+</div>
+
+<div class="wrap">
+  <div class="summary" id="summary">
+    <h2>Manifest Closed ✅</h2>
+    <div>Courier: <b id="sCourier"></b></div>
+    <div>Manifest: <b id="sManifest"></b></div>
+    <div>Total Count: <b id="sTotal"></b></div>
+    <button class="newbtn" onclick="newManifest()">New Manifest</button>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div><label>Date</label><input id="date" placeholder="dd/mm/yyyy"></div>
+      <div><label>Manifest number</label><input id="manifest" placeholder="Manifest no."></div>
+      <div><label>Courier name</label><input id="courier" placeholder="Courier"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Scan AWB</label>
+    <input id="awb" placeholder="AWB scan karo..." autocomplete="off">
+    <div id="msg"></div>
+  </div>
+
+  <div class="card">
+    <table><thead><tr><th>#</th><th>AWB</th><th>Date</th><th>Status</th></tr></thead>
+    <tbody id="list"></tbody></table>
+  </div>
+</div>
+
+<script>
+const API_URL = 'PASTE_APPS_SCRIPT_WEBAPP_URL_HERE';
+function api(payload){
+  return fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(payload)})
+    .then(r => r.json())
+    .then(r => { if(!r.ok) throw new Error(r.error || 'Server error'); return r; });
+}
+let count = 0, firstRow = null, closed = false, started = false;
+const seen = new Set();
+const queue = []; let busy = false;
+const $ = id => document.getElementById(id);
+
+function today(){
+  const d = new Date();
+  return String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + d.getFullYear();
+}
+$('date').value = today();
+$('awb').focus();
+
+function msg(t, ok){ $('msg').textContent = t; $('msg').className = ok ? 'ok' : 'err'; }
+
+function lockHeader(lock){
+  ['date','manifest','courier'].forEach(i => $(i).disabled = lock);
+}
+
+$('awb').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const awb = $('awb').value.trim();
+  const courier = $('courier').value.trim();
+  const manifest = $('manifest').value.trim();
+  const date = $('date').value.trim() || today();
+  if (closed) return msg('Manifest closed hai. New Manifest dabao.', false);
+  if (!manifest || !courier) { msg('Pehle Manifest number aur Courier name bharo', false); return; }
+  if (!awb) return;
+  if (seen.has(awb)) { msg('Duplicate AWB: ' + awb, false); $('awb').value=''; return; }
+  seen.add(awb);
+  started = true; lockHeader(true);
+  count++; $('cnt').textContent = count;
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td>'+count+'</td><td>'+awb+'</td><td>'+date+'</td><td>saving...</td>';
+  $('list').prepend(tr);
+  queue.push({courier, awb, date, manifest, tr});
+  $('awb').value = ''; msg('Scanned: ' + awb, true);
+  runQueue();
+});
+
+function runQueue(){
+  if (busy || !queue.length) return;
+  busy = true;
+  const j = queue.shift();
+  api({action:'save', courier:j.courier, awb:j.awb, date:j.date, manifest:j.manifest})
+    .then(r => {
+      if (firstRow === null) firstRow = r.row;
+      j.tr.lastChild.textContent = '✔ saved';
+    })
+    .catch(err => {
+      j.tr.lastChild.textContent = '✖ error';
+      msg('Save error: ' + err.message, false);
+    })
+    .finally(() => { busy = false; runQueue(); });
+}
+
+function closeManifest(){
+  if (closed) return;
+  if (!started) return msg('Koi AWB scan nahi hua', false);
+  if (!confirm('Manifest close karna hai? Total: ' + count)) return;
+  const wait = setInterval(() => {
+    if (busy || queue.length) return;      // saare saves complete hone do
+    clearInterval(wait);
+    const courier = $('courier').value.trim(), manifest = $('manifest').value.trim();
+    api({action:'close', courier, manifest, total:count, firstRow})
+      .then(() => {
+        closed = true;
+        $('sCourier').textContent = courier;
+        $('sManifest').textContent = manifest;
+        $('sTotal').textContent = count;
+        $('summary').style.display = 'block';
+        $('awb').disabled = true;
+        window.scrollTo(0,0);
+      })
+      .catch(e => msg('Close error: ' + e.message, false));
+  }, 200);
+}
+
+function newManifest(){
+  count = 0; firstRow = null; closed = false; started = false; seen.clear();
+  $('cnt').textContent = 0; $('list').innerHTML = ''; $('summary').style.display = 'none';
+  $('manifest').value = ''; $('courier').value = ''; $('date').value = today();
+  lockHeader(false); $('awb').disabled = false; msg('', true);
+  $('manifest').focus();
+}
+</script>
+</body>
+</html>
