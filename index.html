@@ -16,7 +16,12 @@
   .card{background:#fff;border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
   label{display:block;font-size:13px;font-weight:bold;margin:8px 0 4px}
   input{width:100%;padding:12px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px}
-  input:disabled{background:#e5e7eb}
+  input:disabled,select:disabled{background:#e5e7eb}
+  select{width:100%;padding:12px;font-size:16px;border:1px solid #cbd5e1;border-radius:8px;background:#fff}
+  .cwrap{display:flex;gap:6px}
+  .plus{background:#2563eb;color:#fff;border:0;border-radius:8px;width:48px;font-size:26px;font-weight:bold;cursor:pointer;line-height:1}
+  .plus:disabled{background:#94a3b8;cursor:not-allowed}
+  .dup td{background:#fee2e2;color:#b91c1c;font-weight:bold}
   .row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
   @media(max-width:600px){.row{grid-template-columns:1fr}}
   #awb{font-size:20px;border:2px solid #2563eb}
@@ -49,7 +54,12 @@
     <div class="row">
       <div><label>Date</label><input id="date" placeholder="dd/mm/yyyy"></div>
       <div><label>Manifest number</label><input id="manifest" placeholder="Manifest no."></div>
-      <div><label>Courier name</label><input id="courier" placeholder="Courier"></div>
+      <div><label>Courier name</label>
+        <div class="cwrap">
+          <select id="courier"><option value="">-- Select courier --</option></select>
+          <button type="button" class="plus" id="addCourierBtn" onclick="addCourier()" title="Naya courier add karo">+</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -84,16 +94,36 @@ function today(){
 $('date').value = today();
 $('awb').focus();
 
+function setCouriers(list, sel){
+  const s = $('courier'); const cur = sel || s.value;
+  s.innerHTML = '<option value="">-- Select courier --</option>';
+  list.forEach(n => { const o = document.createElement('option'); o.value = n; o.textContent = n; s.appendChild(o); });
+  s.value = cur || '';
+}
+function loadCouriers(){
+  api({action:'couriers'}).then(r => setCouriers(r.couriers))
+    .catch(e => msg('Courier list load error: ' + e.message, false));
+}
+function addCourier(){
+  const name = (prompt('Naya courier name likho:') || '').trim();
+  if (!name) return;
+  api({action:'addCourier', name})
+    .then(r => { setCouriers(r.couriers, r.name); msg('Courier add ho gaya: ' + r.name, true); $('awb').focus(); })
+    .catch(e => msg('Courier add error: ' + e.message, false));
+}
+loadCouriers();
+
 function msg(t, ok){ $('msg').textContent = t; $('msg').className = ok ? 'ok' : 'err'; }
 
 function lockHeader(lock){
   ['date','manifest','courier'].forEach(i => $(i).disabled = lock);
+  $('addCourierBtn').disabled = lock;
 }
 
 $('awb').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   e.preventDefault();
-  const awb = $('awb').value.trim();
+  const awb = $('awb').value.trim().toUpperCase();
   const courier = $('courier').value.trim();
   const manifest = $('manifest').value.trim();
   const date = $('date').value.trim() || today();
@@ -118,6 +148,14 @@ function runQueue(){
   const j = queue.shift();
   api({action:'save', courier:j.courier, awb:j.awb, date:j.date, manifest:j.manifest})
     .then(r => {
+      if (r.duplicate) {
+        const p = r.prev || {};
+        count--; $('cnt').textContent = count;
+        j.tr.className = 'dup';
+        j.tr.lastChild.textContent = '⚠ Duplicate (save nahi hua)';
+        msg('Duplicate AWB: ' + j.awb + ' — pehle scan ho chuka hai (Courier: ' + (p.courier||'-') + ', Manifest: ' + (p.manifest||'-') + ', Date: ' + (p.date||'-') + ')', false);
+        return;
+      }
       if (firstRow === null) firstRow = r.row;
       j.tr.lastChild.textContent = '✔ saved';
     })
